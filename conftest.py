@@ -1,0 +1,368 @@
+"""Shared pytest fixtures (Playwright)."""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+from page.add_enrolment_page import AddEnrolmentPage
+from page.add_exam_registration_page import AddExamRegistrationPage
+from page.add_student_page import AddStudentPage
+from page.base_page import LoginFailed
+from page.delete_student_page import DeleteStudentPage
+from page.home_search_student_page import HomeSearchStudentPage
+from page.update_remarks_page import UpdateRemarksPage
+from page.staff_page import StaffPage
+from page.attended_exam_page import AttendedExamPage
+from page.student_activity_page import StudentActivityPage
+from page.discontinue_enrolment_page import DiscontinuedListPage, DiscontinueEnrolmentPage
+from page.mentor_auto_assign_page import AutoAssignPage, JoinedTodayPage
+from page.refund_details_page import RefundDetailsPage
+from page.refund_requests_page import RefundRequestDetailsPage, RefundRequestsPage
+from page.student_details_page import StudentDetailsPage
+from page.students_page import StudentsPage
+from utils.browser_factory import VIEWPORT, launch_browser
+from utils.config import config
+
+
+@pytest.fixture(scope="session")
+def settings():
+    return config
+
+
+@pytest.fixture(scope="session")
+def playwright_instance():
+    with sync_playwright() as playwright:
+        yield playwright
+
+
+@pytest.fixture(scope="session")
+def browser(playwright_instance, settings):
+    browser = launch_browser(playwright_instance, settings)
+    yield browser
+    browser.close()
+
+
+def _new_page(browser, settings, use_saved_login=False):
+    state = settings.auth_state if use_saved_login and os.path.exists(settings.auth_state) else None
+    context = browser.new_context(viewport=VIEWPORT, storage_state=state)
+    context.set_default_timeout(settings.timeout * 1000)
+    page = context.new_page()
+    page.on("dialog", lambda dialog: dialog.accept())  # e.g. a "leave page?" prompt
+    return page
+
+
+@pytest.fixture
+def driver(browser, settings):
+    """A fresh page for tests that don't share the staff login."""
+    page = _new_page(browser, settings)
+    yield page
+    page.context.close()
+
+
+# ---------------------------------------------------------------------------
+# One page and one login shared by every staff dashboard test
+# ---------------------------------------------------------------------------
+class _Session:
+    def __init__(self, page):
+        self.page = page
+        self.login_count = 0
+
+
+@pytest.fixture(scope="session")
+def staff_session(browser, settings):
+    session = _Session(_new_page(browser, settings, use_saved_login=True))
+    yield session
+    print(f"\nStaff dashboard logins this run: {session.login_count}")
+    session.page.context.close()
+
+
+@pytest.fixture
+def staff_browser(staff_session):
+    """The shared Playwright page."""
+    return staff_session.page
+
+
+def _reset(page) -> None:
+    """Undo what the previous test changed: viewport size and extra tabs."""
+    page.set_viewport_size(VIEWPORT)
+    for other in page.context.pages:
+        if other is not page:
+            other.close()
+
+
+def _save_login(page, settings) -> None:
+    """Keep the session so the next run doesn't need to log in."""
+    os.makedirs(os.path.dirname(settings.auth_state) or ".", exist_ok=True)
+    page.context.storage_state(path=settings.auth_state)
+    os.chmod(settings.auth_state, 0o600)
+
+
+def _log_in_if_asked(page_object, ready_selector, settings, session) -> None:
+    """Log in if the app asks. A wrong password stops the whole run at once,
+    instead of every test waiting for the login to time out."""
+    try:
+        if page_object.ensure_logged_in(ready_selector, settings.username, settings.password):
+            session.login_count += 1
+            _save_login(page_object.page, settings)
+    except (LoginFailed, RuntimeError) as error:
+        pytest.exit(str(error), returncode=1)
+
+
+def _open(page_object, url, ready_selector, settings, session):
+    """Open ``url``, log in if needed and come back to ``url``."""
+    page_object.open_url(url)
+    _log_in_if_asked(page_object, ready_selector, settings, session)
+    if page_object.page.url.rstrip("/") != url.rstrip("/"):
+        page_object.open_url(url)
+
+
+@pytest.fixture
+def refund_list(staff_session, settings):
+    """Refund requests list, loaded in the shared logged-in page."""
+    _reset(staff_session.page)
+    page = RefundRequestsPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), RefundRequestsPage.HEADING, settings, staff_session)
+    return page.wait_until_loaded()
+
+
+@pytest.fixture
+def refund_details(refund_list, staff_session, settings):
+    """Factory that opens a refund request's details page by ID."""
+
+    def _open_details(request_id):
+        page = RefundRequestDetailsPage(staff_session.page, settings.base_url, settings.timeout)
+        return page.open(request_id).wait_until_loaded()
+
+    return _open_details
+
+
+@pytest.fixture
+def open_details(staff_session, settings):
+    """Factory: open /finance/refund-requests/<id> in the shared page."""
+
+    def _open_details(request_id) -> RefundDetailsPage:
+        _reset(staff_session.page)
+        page = RefundDetailsPage(staff_session.page, settings.base_url, settings.timeout)
+        _open(page, page.url(request_id), RefundDetailsPage.STUDENT_NAME, settings, staff_session)
+        return page.wait_until_loaded()
+
+    yield _open_details
+    _reset(staff_session.page)
+
+
+@pytest.fixture
+def students_list(staff_session, settings):
+    """Students list at /students, in the shared logged-in page."""
+    _reset(staff_session.page)
+    page = StudentsPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), StudentsPage.SEARCH, settings, staff_session)
+    return page.wait_until_loaded()
+
+
+@pytest.fixture
+def home_search(staff_session, settings):
+    """Student search on /students, in the shared logged-in page."""
+    _reset(staff_session.page)
+    page = HomeSearchStudentPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), HomeSearchStudentPage.SEARCH, settings, staff_session)
+    return page.wait_until_loaded()
+
+
+@pytest.fixture
+def add_student(students_list, staff_session, settings):
+    """The Add student dialog, opened with the button on /students."""
+    dialog = AddStudentPage(staff_session.page, settings.base_url, settings.timeout).click_add_button()
+    yield dialog
+    if dialog.is_open():
+        dialog.cancel()
+
+
+@pytest.fixture
+def open_student(staff_session, settings):
+    """Factory: open /students/<id> in the shared logged-in page."""
+
+    def _open_student(student_id) -> StudentDetailsPage:
+        _reset(staff_session.page)
+        page = StudentDetailsPage(staff_session.page, settings.base_url, settings.timeout)
+        _open(page, page.url(student_id), StudentDetailsPage.READY, settings, staff_session)
+        return page.wait_until_loaded()
+
+    return _open_student
+
+
+def _dialog_factory(open_student, staff_session, settings, cls, opener, closer):
+    pages = []
+
+    def _make(student_id):
+        open_student(student_id)
+        page = getattr(cls(staff_session.page, settings.base_url, settings.timeout), opener)()
+        pages.append(page)
+        return page
+
+    def _cleanup():
+        for page in pages:
+            try:
+                if page.is_open():
+                    getattr(page, closer)()
+            except Exception:
+                pass
+
+    return _make, _cleanup
+
+
+@pytest.fixture
+def exam_registration(open_student, staff_session, settings):
+    """Factory: open a student's page and the Add Exam Registration dialog."""
+    make, cleanup = _dialog_factory(open_student, staff_session, settings, AddExamRegistrationPage, "open_dialog", "cancel")
+    yield make
+    cleanup()
+
+
+@pytest.fixture
+def discontinue_dialog(open_student, staff_session, settings):
+    """Factory: open a student's page and the Discontinue An Enrolment dialog."""
+    make, cleanup = _dialog_factory(open_student, staff_session, settings, DiscontinueEnrolmentPage, "open_dialog", "close_with_escape")
+    yield make
+    cleanup()
+
+
+@pytest.fixture
+def delete_popup(open_student, staff_session, settings):
+    """Factory: open a student's page and the Delete Student popup."""
+    make, cleanup = _dialog_factory(open_student, staff_session, settings, DeleteStudentPage, "open_popup", "close_with_escape")
+    yield make
+    cleanup()
+
+
+@pytest.fixture
+def add_enrolment(open_student, staff_session, settings):
+    """Factory: open a student's page and the Add Enrolment dialog."""
+    pages = []
+
+    def _make(student_id) -> AddEnrolmentPage:
+        open_student(student_id)
+        page = AddEnrolmentPage(staff_session.page, settings.timeout, settings.base_url).open_dialog()
+        pages.append(page)
+        return page
+
+    yield _make
+    for page in pages:
+        try:
+            if page.is_open():
+                page.close_with_escape()
+        except Exception:
+            pass
+
+
+@pytest.fixture
+def remarks(open_student, staff_session, settings):
+    """Factory: open a student's page and return its Update Remarks helper
+    (dialog not opened yet). Closes the dialog if a test leaves it open."""
+    pages = []
+
+    def _make(student_id) -> UpdateRemarksPage:
+        open_student(student_id)
+        page = UpdateRemarksPage(staff_session.page, settings.base_url, settings.timeout)
+        pages.append(page)
+        return page
+
+    yield _make
+    for page in pages:
+        try:
+            if page.is_open():
+                page.close_with_escape()
+        except Exception:
+            pass
+
+
+@pytest.fixture
+def staff_list(staff_session, settings):
+    """Staff list at /staff, in the shared logged-in page. Closes the Add
+    staff dialog if a test leaves it open."""
+    _reset(staff_session.page)
+    page = StaffPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), StaffPage.SEARCH, settings, staff_session)
+    page.wait_until_loaded()
+    yield page
+    try:
+        if page.any_visible("[role='dialog']"):
+            page.press_escape()
+    except Exception:
+        pass
+
+
+@pytest.fixture
+def attended_exams(staff_session, settings):
+    """Factory: open /students/<id>/exams (with optional URL params) in the
+    shared logged-in page."""
+
+    def _open_exams(student_id, **params) -> AttendedExamPage:
+        _reset(staff_session.page)
+        page = AttendedExamPage(staff_session.page, settings.base_url, settings.timeout)
+        page.student_id = str(student_id)
+        ready = f"{AttendedExamPage.HEADING} | {AttendedExamPage.LOAD_ERROR[len('xpath='):]}"
+        _open(page, page.url(student_id, **params), ready, settings, staff_session)
+        return page.wait_until_loaded()
+
+    return _open_exams
+
+
+@pytest.fixture
+def student_activities(staff_session, settings):
+    """Factory: open /students/<id>/activities (with optional URL params)."""
+
+    def _open_activities(student_id, **params) -> StudentActivityPage:
+        _reset(staff_session.page)
+        page = StudentActivityPage(staff_session.page, settings.base_url, settings.timeout)
+        page.student_id = str(student_id)
+        ready = f"{StudentActivityPage.HEADING} | {StudentActivityPage.LOAD_ERROR[len('xpath='):]}"
+        _open(page, page.url(student_id, **params), ready, settings, staff_session)
+        page.wait_until_loaded()
+        if page.any_visible(StudentActivityPage.CALENDAR):
+            page.press_escape()
+        return page
+
+    return _open_activities
+
+
+@pytest.fixture
+def discontinued_list(staff_session, settings):
+    """Enrolments > Discontinued, in the shared logged-in page."""
+    _reset(staff_session.page)
+    page = DiscontinuedListPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), DiscontinuedListPage.HEADING, settings, staff_session)
+    return page.wait_until_loaded()
+
+
+@pytest.fixture
+def auto_assign(staff_session, settings):
+    """Mentors > Auto Assign, in the shared logged-in page."""
+    _reset(staff_session.page)
+    page = AutoAssignPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), AutoAssignPage.HEADING, settings, staff_session)
+    page.wait_until_loaded()
+    yield page
+    try:
+        if page.dialog_open():
+            page.escape_dialog()
+    except Exception:
+        pass
+
+
+@pytest.fixture
+def joined_today(staff_session, settings):
+    """Enrolments > Joined Today, in the shared logged-in page."""
+    _reset(staff_session.page)
+    page = JoinedTodayPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), JoinedTodayPage.HEADING, settings, staff_session)
+    return page.wait_until_loaded()
+
+
+@pytest.fixture
+def enrolment_page(driver, settings):
+    page = AddEnrolmentPage(driver, settings.timeout, settings.base_url).open(settings.student_url)
+    page.login_if_required(settings.username, settings.password)
+    return page

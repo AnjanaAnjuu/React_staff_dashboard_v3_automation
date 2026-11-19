@@ -1,0 +1,6 @@
+.auth/
+reports/
+__pycache__/
+.pytest_cache/
+test_data/private_values.json
+.env
