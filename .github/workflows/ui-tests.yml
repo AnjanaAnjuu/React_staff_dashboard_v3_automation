@@ -1,0 +1,110 @@
+# CI for the Staff Dashboard Playwright + pytest suite.
+#
+# Stage 1 "check":    installs the project and collects every test (no browser,
+#                     no login). Catches syntax and import errors in seconds.
+# Stage 2 "ui-tests": runs the real UI tests in headless Chromium against the
+#                     dev dashboard, then uploads the HTML report.
+#
+# Login and real names come from GitHub Secrets (Settings > Secrets and
+# variables > Actions). They are never written in this file.
+
+name: UI Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "30 2 * * *" # every day at 08:00 IST (02:30 UTC)
+  workflow_dispatch: # "Run workflow" button on the Actions tab
+    inputs:
+      tests:
+        description: "Tests to run (file, folder or -k expression)"
+        required: false
+        default: "test_case"
+
+# A newer push cancels the older run on the same branch.
+concurrency:
+  group: ui-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Install and collect tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Collect tests (no browser)
+        run: python -m pytest --collect-only -q
+
+  ui-tests:
+    name: Run UI tests (Chromium)
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BROWSER: chromium
+      HEADLESS: "true"
+      RUN_MUTATING_TESTS: "false" # CI never creates or changes data
+      STAFF_USERNAME: ${{ secrets.STAFF_USERNAME }}
+      STAFF_PASSWORD: ${{ secrets.STAFF_PASSWORD }}
+      HOME_SEARCH_FULL_NAME: ${{ secrets.HOME_SEARCH_FULL_NAME }}
+      HOME_SEARCH_PART_NAME: ${{ secrets.HOME_SEARCH_PART_NAME }}
+      STAFF_KNOWN_NAME: ${{ secrets.STAFF_KNOWN_NAME }}
+      STAFF_KNOWN_USERNAME: ${{ secrets.STAFF_KNOWN_USERNAME }}
+      ENROL_MAIN_STUDENT_NAME: ${{ secrets.ENROL_MAIN_STUDENT_NAME }}
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+
+      - name: Stop early if the login secrets are missing
+        run: |
+          if [ -z "$STAFF_USERNAME" ] || [ -z "$STAFF_PASSWORD" ]; then
+            echo "::error::Add STAFF_USERNAME and STAFF_PASSWORD under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Run tests
+        env:
+          TESTS: ${{ github.event.inputs.tests || 'test_case' }}
+        run: |
+          mkdir -p reports
+          python -m pytest $TESTS \
+            --junitxml=reports/junit.xml \
+            --html=reports/report.html --self-contained-html
+
+      - name: Upload test report
+        if: always() # upload even when tests fail
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: reports/
+          retention-days: 14

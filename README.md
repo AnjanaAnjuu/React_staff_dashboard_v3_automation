@@ -1,6 +1,17 @@
 # Staff Dashboard UI Tests
 
+[![UI Tests](https://github.com/AnjanaAnjuu/React_staff_dashboard_v3_automation/actions/workflows/ui-tests.yml/badge.svg)](https://github.com/AnjanaAnjuu/React_staff_dashboard_v3_automation/actions/workflows/ui-tests.yml)
+
 Pytest and Playwright (Python) tests for the Staff Dashboard enrolment workflow.
+
+## CI/CD (GitHub Actions)
+
+`.github/workflows/ui-tests.yml` runs on every push and pull request to `main`, every day at 08:00 IST, and on demand from the Actions tab ("Run workflow").
+
+1. **check**: installs the dependencies and collects all tests, with no browser and no login.
+2. **ui-tests**: runs the tests in headless Chromium and uploads `reports/report.html` and `reports/junit.xml` as the `test-report` artifact.
+
+CI never creates data (`RUN_MUTATING_TESTS=false`). It reads the login and private names from repository secrets: `STAFF_USERNAME`, `STAFF_PASSWORD` and the names listed under "Private test values" below.
 
 ## Setup
 
@@ -381,3 +392,51 @@ A student's Student Activities page `/students/<id>/activities`, compared with t
 | BUG-ACT-4 | The 31-day limit isn't mentioned anywhere. |
 
 v3 adds over the old page: readable activity types ("User login" instead of `user_login`), a date-range picker with future days disabled, filters kept in the URL, paging, and an empty state ("No activity in these dates.").
+
+## Referrals tests (`test_referrals.py`)
+
+A student's `/students/<id>/referrals`, compared with the old `/staff-dashboard/user/referrals/<id>/` on 25 Nov 2026 (EPS397925: no referrals on either). Page object: `page/referrals_page.py`; data: `test_data/referrals_data.py`. No student with referrals was found on dev, so the row checks need `REFERRALS_STUDENT_ID`.
+
+| Bug | What happens |
+| --- | --- |
+| BUG-REF-1 | `?page=99` shows "Showing 4,901–4,900 of 4,900". |
+| BUG-REF-2 | A student that doesn't exist gets "This page couldn't load", not "not found". |
+
+## Staff Activities tests (`test_staff_activity.py`)
+
+A student's `/students/<id>/staff-activities`, compared with the old `/staff-dashboard/staff/activities/<id>/` on 25 Nov 2026: EPS397925 has 138 activities; the newest 100 matched the old first page (staff, type, text, remarks). Page object: `page/staff_activity_page.py`; data: `test_data/staff_activity_data.py`.
+
+| Bug | What happens |
+| --- | --- |
+| BUG-SA-1 | System events (no staff member) show STAFF "Deleted account" — 29 of 138. The old page showed "None". |
+| BUG-SA-2 | The Tags menu has only the old page's 6 tags; 14 of the 17 types the student has (Call added, Enrolment added, …) can't be filtered, and `?tag=call_added` is ignored, though the API filters it. |
+| BUG-SA-3 | `?page=99` shows "Showing 4,901–4,900 of 4,900" and "No staff activity on this account." |
+| BUG-SA-4 | A student that doesn't exist gets "This page couldn't load". |
+
+## Joined Today tests (`test_joined_today.py`)
+
+`/enrolments/joined-today`, checked on develop on 25 Nov 2026: a new student who paid in full showed once Active (not while Pending). Page objects: `page/joined_today_page.py` (`JoinedTodayPage`, `EnrolmentPaymentsPage`); data: `test_data/joined_today_data.py`. `TestEndToEnd` adds a student, enrols and pays, and needs `RUN_MUTATING_TESTS=true`. The list API is slow on dev, so this page waits up to 60 s.
+
+| Bug | What happens |
+| --- | --- |
+| BUG-JT-1 | The list request takes 7–47 s; the page gives up after 15 s and retries silently ("Loading results…", no error or retry button). |
+| BUG-JT-2 | Searching a phone as shown ("+91 64586 47614") finds nothing. |
+| BUG-JT-3 | The heading stays "Joined Today" when another day is picked. |
+| BUG-JT-4 | A future date in the URL is accepted although the picker disables it. |
+| BUG-JT-5 | No column shows the default sort. |
+| BUG-JT-6 | Export CSV writes phones as bare numbers (Excel shows 9.16459E+11). |
+
+Running against develop: `BASE_URL=https://develop.staff-dashboard-v3.pages.dev AUTH_STATE=.auth/develop_state.json`. The dashboard allows one session per user, so a test run logs out a browser signed in as the same user.
+
+## Bulk Open tests (`test_bulk_open.py`)
+
+`/enrolments/bulk-open`, compared with the old `/staff-dashboard/batch_bulk_open/` on 25 Nov 2026: same 1,689 batches and the same history. Page object: `page/bulk_open_page.py`; data: `test_data/bulk_open_data.py`. The tests never submit a filled form (a bulk open enrols every student of the source batches); only an empty Submit is pressed to check the errors.
+
+| Bug | What happens |
+| --- | --- |
+| BUG-BO-1 | The To batch can also be picked in From batches; no error and Submit stays enabled (a batch opened into itself). |
+| BUG-BO-2 | Two batches named "Offline Integrated Batch" look identical in the pickers (also on the old page). |
+| BUG-BO-3 | History marks bulk opens "Success" with COUNT 0 (13 of 168). |
+| BUG-BO-4 | FROM BATCHES is narrow, so a bulk open from 13 batches makes a 749 px tall row. |
+
+v3 is better than the old page at: required-field errors on Submit, Make call disabled (and cleared) until Mentor required is ticked, searchable pickers that list the chosen batches, and the full paged history (old page: last 20).

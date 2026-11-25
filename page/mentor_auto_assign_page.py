@@ -25,6 +25,7 @@ from urllib.parse import urlencode
 from playwright.sync_api import Page
 
 from page.base_page import BasePage
+from page.joined_today_page import JoinedTodayPage  # noqa: F401  (kept importable from here)
 
 _READ_BATCHES_JS = """
 () => [...document.querySelectorAll('main table tbody tr')].filter(tr => tr.children.length >= 5).map(tr => {
@@ -37,13 +38,6 @@ _READ_BATCHES_JS = """
           registration: c[2].textContent.trim(), mentors,
           mentors_text: c[3].textContent.trim()};
 })
-"""
-
-_READ_JOINED_JS = """
-() => [...document.querySelectorAll('main table tbody tr')].filter(tr => tr.querySelector('a[href^="/students/"]'))
-  .map(tr => ({name: tr.children[2].textContent.trim(), batch: tr.children[4].textContent.trim(),
-               mentor: tr.children[6].textContent.trim(),
-               student_id: tr.querySelector('a[href^="/students/"]').getAttribute('href').split('/').pop()}))
 """
 
 OPTION = "[role='option']"
@@ -239,26 +233,6 @@ class AutoAssignPage(_ListPage):
         self.open_sync(batch_title)
         self._click_in_dialog("Sync")
         self.wait_until(lambda: not self.dialog_open())
-
-
-class JoinedTodayPage(_ListPage):
-    PATH = "/enrolments/joined-today"
-    HEADING = "xpath=//main//h1[normalize-space()='Joined Today']"
-    EXPECTED_COLUMNS = ["ACTIVATION DATE", "CREATED DATE", "NAME", "PHONE", "BATCH", "FEE", "MENTOR", "ACTIONS"]
-
-    def rows(self) -> list[dict]:
-        return self.js(_READ_JOINED_JS)
-
-    def wait_until_loaded(self):
-        self.wait_until(
-            lambda: (self.exists("main table tbody a[href^='/students/']") or self.empty_text())
-            and not self.exists(self.LOADING),
-            "Joined Today did not load",
-        )
-        return self
-
-    def rows_for(self, student_id: str) -> list[dict]:
-        return [r for r in self.rows() if r["student_id"] == str(student_id)]
 
 
 def mentor_name_only(text: str) -> str:

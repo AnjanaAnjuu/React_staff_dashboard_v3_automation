@@ -17,8 +17,12 @@ from page.update_remarks_page import UpdateRemarksPage
 from page.staff_page import StaffPage
 from page.attended_exam_page import AttendedExamPage
 from page.student_activity_page import StudentActivityPage
+from page.referrals_page import ReferralsPage
+from page.staff_activity_page import StaffActivityPage
+from page.bulk_open_page import BulkOpenPage
 from page.discontinue_enrolment_page import DiscontinuedListPage, DiscontinueEnrolmentPage
-from page.mentor_auto_assign_page import AutoAssignPage, JoinedTodayPage
+from page.joined_today_page import JoinedTodayPage
+from page.mentor_auto_assign_page import AutoAssignPage
 from page.refund_details_page import RefundDetailsPage
 from page.refund_requests_page import RefundRequestDetailsPage, RefundRequestsPage
 from page.student_details_page import StudentDetailsPage
@@ -328,6 +332,46 @@ def student_activities(staff_session, settings):
     return _open_activities
 
 
+def _student_sub_page(cls, staff_session, settings):
+    """Factory for a student's sub-page object, opened with optional URL params."""
+
+    def _open_sub(student_id, **params):
+        _reset(staff_session.page)
+        page = cls(staff_session.page, settings.base_url, settings.timeout)
+        page.student_id = str(student_id)
+        ready = f"{cls.HEADING} | {cls.LOAD_ERROR[len('xpath='):]}"
+        _open(page, page.url(student_id, **params), ready, settings, staff_session)
+        page.wait_until_loaded()
+        if page.any_visible("[data-radix-popper-content-wrapper]"):
+            page.press_escape()
+        return page
+
+    return _open_sub
+
+
+@pytest.fixture
+def referrals(staff_session, settings):
+    """Factory: open /students/<id>/referrals."""
+    return _student_sub_page(ReferralsPage, staff_session, settings)
+
+
+@pytest.fixture
+def staff_activities(staff_session, settings):
+    """Factory: open /students/<id>/staff-activities."""
+    return _student_sub_page(StaffActivityPage, staff_session, settings)
+
+
+@pytest.fixture
+def bulk_open(staff_session, settings):
+    """Enrolments > Bulk Open, freshly loaded (so the form starts empty)."""
+    _reset(staff_session.page)
+    page = BulkOpenPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), BulkOpenPage.FROM, settings, staff_session)
+    page.wait_until_loaded()
+    yield page
+    page.close_picker()
+
+
 @pytest.fixture
 def discontinued_list(staff_session, settings):
     """Enrolments > Discontinued, in the shared logged-in page."""
@@ -356,9 +400,24 @@ def auto_assign(staff_session, settings):
 def joined_today(staff_session, settings):
     """Enrolments > Joined Today, in the shared logged-in page."""
     _reset(staff_session.page)
-    page = JoinedTodayPage(staff_session.page, settings.base_url, settings.timeout)
-    _open(page, page.url(), JoinedTodayPage.HEADING, settings, staff_session)
+    # This page loads slowly on the dev server, so allow longer waits than usual.
+    page = JoinedTodayPage(staff_session.page, settings.base_url, max(settings.timeout, JoinedTodayPage.LOAD_TIMEOUT))
+    _open(page, page.url(), JoinedTodayPage.READY, settings, staff_session)
     return page.wait_until_loaded()
+
+
+@pytest.fixture
+def joined_on(staff_session, settings):
+    """Factory: open Joined Today with URL params (date=, q=, sort=, dir=)."""
+
+    def _open_joined(**params) -> JoinedTodayPage:
+        _reset(staff_session.page)
+        # This page loads slowly on the dev server, so allow longer waits than usual.
+        page = JoinedTodayPage(staff_session.page, settings.base_url, max(settings.timeout, JoinedTodayPage.LOAD_TIMEOUT))
+        _open(page, page.url(**params), JoinedTodayPage.READY, settings, staff_session)
+        return page.wait_until_loaded()
+
+    return _open_joined
 
 
 @pytest.fixture
