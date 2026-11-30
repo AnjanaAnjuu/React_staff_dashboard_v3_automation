@@ -6,12 +6,24 @@ Pytest and Playwright (Python) tests for the Staff Dashboard enrolment workflow.
 
 ## CI/CD (GitHub Actions)
 
-`.github/workflows/ui-tests.yml` runs on every push and pull request to `main`, every day at 08:00 IST, and on demand from the Actions tab ("Run workflow").
+`.github/workflows/ui-tests.yml` runs the suite against the **develop** dashboard (never production):
 
-1. **check**: installs the dependencies and collects all tests, with no browser and no login.
-2. **ui-tests**: runs the tests in headless Chromium and uploads `reports/report.html` and `reports/junit.xml` as the `test-report` artifact.
+| When | What runs |
+| --- | --- |
+| Every push and pull request to `main` | **check** (install + collect, no browser), then **smoke**: one quick check per page (~100 tests) |
+| Every night at 02:00 IST | **regression**: every test except the known bugs, then the **known-bug** tests |
+| Actions tab → "Run workflow" | choose `smoke`, `regression`, `known-bugs` or `custom` (a file or test id) |
 
-CI never creates data (`RUN_MUTATING_TESTS=false`). It reads the login and private names from repository secrets: `STAFF_USERNAME`, `STAFF_PASSWORD` and the names listed under "Private test values" below.
+- `smoke` and `known_bug` are set automatically in `conftest.py`: `known_bug` on every `test_bug_*`, `smoke` on each file's first test and its page / heading / title tests. Run them locally with `pytest -m smoke` or `pytest -m known_bug`.
+- Known-bug tests fail until v3 is fixed, so they run in their own step that never fails the build. The run's **Summary** page lists the counts, the failed tests, and any known-bug test that now passes (the bug may be fixed: retest it by hand). Only test names are shown there, never failure messages.
+- The HTML and JUnit reports are uploaded as the `test-report-…` artifact (kept 7 days).
+- CI never creates data (`RUN_MUTATING_TESTS=false`), and it stops if `BASE_URL` points at production.
+- Runs are queued, never parallel: the dashboard allows one session per login.
+
+Set these under Settings → Secrets and variables → Actions:
+
+- Secrets: `STAFF_USERNAME`, `STAFF_PASSWORD` (preferably a login nobody else uses), and the private values listed under "Private test values" below (`HOME_SEARCH_FULL_NAME`, `HOME_SEARCH_PART_NAME`, `STAFF_KNOWN_NAME`, `STAFF_KNOWN_USERNAME`, `ENROL_MAIN_STUDENT_NAME`, `MBU_MENTOR`, `DISCONTINUE_CASES_PHONE`). Tests whose value is missing are skipped.
+- Variable (optional): `BASE_URL`, default `https://develop.staff-dashboard-v3.pages.dev`.
 
 ## Setup
 

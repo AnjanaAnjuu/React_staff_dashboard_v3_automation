@@ -37,6 +37,26 @@ from utils.browser_factory import VIEWPORT, launch_browser
 from utils.config import config
 
 
+_SMOKE_WORDS = ("heading", "title", "TestPage", "loads")
+
+
+def pytest_collection_modifyitems(config, items):
+    """Tag tests for CI: ``known_bug`` for every test_bug_* (fails until v3 is fixed)
+    and ``smoke`` for a quick check of every page: each file's first test plus its
+    page / heading / title tests."""
+    first_seen: set[str] = set()
+    for item in items:
+        if item.name.startswith("test_bug_"):
+            item.add_marker(pytest.mark.known_bug)
+            continue
+        if item.get_closest_marker("mutating"):
+            continue
+        path = str(item.path)
+        if path not in first_seen or any(w in item.nodeid for w in _SMOKE_WORDS):
+            item.add_marker(pytest.mark.smoke)
+        first_seen.add(path)
+
+
 @pytest.fixture(scope="session")
 def settings():
     return config

@@ -1,12 +1,22 @@
-# CI for the Staff Dashboard Playwright + pytest suite.
+# CI/CD for the Staff Dashboard Playwright + pytest suite.
 #
-# Stage 1 "check":    installs the project and collects every test (no browser,
-#                     no login). Catches syntax and import errors in seconds.
-# Stage 2 "ui-tests": runs the real UI tests in headless Chromium against the
-#                     dev dashboard, then uploads the HTML report.
+#   check     installs the project, collects every test and checks the markers
+#             (no browser, no login). Runs on every push and pull request.
+#   ui-tests  runs the UI tests in headless Chromium against the DEVELOP
+#             dashboard, then publishes the results:
+#               * push / pull request  -> smoke (one quick check per page, ~100 tests)
+#               * nightly / manual     -> full regression, then the known-bug tests
+#             Known-bug tests (test_bug_*) fail until v3 is fixed, so they run in
+#             their own step that never fails the build; the summary lists any
+#             that start passing (the bug may be fixed: retest it).
 #
-# Login and real names come from GitHub Secrets (Settings > Secrets and
-# variables > Actions). They are never written in this file.
+# Results: the run's Summary page (counts and failed test names only) and the
+# "test-report" artifact (HTML + JUnit). CI never changes data
+# (RUN_MUTATING_TESTS=false) and refuses to run against production.
+#
+# Login and private test values come from GitHub Secrets (Settings > Secrets and
+# variables > Actions). The dashboard allows one session per user, so use a
+# login nobody else is using, and runs are queued, never parallel.
 
 name: UI Tests
 
@@ -16,18 +26,23 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: "30 2 * * *" # every day at 08:00 IST (02:30 UTC)
+    - cron: "30 20 * * *" # every night at 02:00 IST (20:30 UTC)
   workflow_dispatch: # "Run workflow" button on the Actions tab
     inputs:
+      suite:
+        description: "What to run"
+        type: choice
+        options: [smoke, regression, known-bugs, custom]
+        default: smoke
       tests:
-        description: "Tests to run (file, folder or -k expression)"
+        description: "For 'custom': file, folder or test id (e.g. test_case/test_staff.py)"
         required: false
         default: "test_case"
 
-# A newer push cancels the older run on the same branch.
+# One login = one session: queue runs instead of running two at once.
 concurrency:
-  group: ui-tests-${{ github.ref }}
-  cancel-in-progress: true
+  group: ui-tests
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -53,12 +68,21 @@ jobs:
       - name: Collect tests (no browser)
         run: python -m pytest --collect-only -q
 
+      - name: Check the smoke and known-bug selections are not empty
+        run: |
+          python -m pytest --collect-only -q -m smoke | tail -1
+          python -m pytest --collect-only -q -m known_bug | tail -1
+          python -m pytest --collect-only -q -m smoke | grep -q "test_case/"
+
   ui-tests:
-    name: Run UI tests (Chromium)
+    name: UI tests (${{ github.event.inputs.suite || ((github.event_name == 'schedule') && 'regression' || 'smoke') }})
     needs: check
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 340
     env:
+      SUITE: ${{ github.event.inputs.suite || ((github.event_name == 'schedule') && 'regression' || 'smoke') }}
+      BASE_URL: ${{ vars.BASE_URL || 'https://develop.staff-dashboard-v3.pages.dev' }}
+      AUTH_STATE: .auth/ci_state.json
       BROWSER: chromium
       HEADLESS: "true"
       RUN_MUTATING_TESTS: "false" # CI never creates or changes data
@@ -87,26 +111,65 @@ jobs:
       - name: Install Chromium
         run: python -m playwright install --with-deps chromium
 
-      - name: Stop early if the login secrets are missing
+      - name: Stop early if the login is missing or the target is production
         run: |
           if [ -z "$STAFF_USERNAME" ] || [ -z "$STAFF_PASSWORD" ]; then
             echo "::error::Add STAFF_USERNAME and STAFF_PASSWORD under Settings > Secrets and variables > Actions."
             exit 1
           fi
+          host=$(python -c "import os, urllib.parse; print(urllib.parse.urlparse(os.environ['BASE_URL']).hostname or '')")
+          if [ "$host" = "staff-dashboard-v3.pages.dev" ]; then
+            echo "::error::BASE_URL points at the production dashboard. CI only runs against develop."
+            exit 1
+          fi
+          echo "Suite: $SUITE  Target: $host"
+          mkdir -p reports .auth
 
-      - name: Run tests
+      - name: Smoke tests
+        if: env.SUITE == 'smoke'
+        run: >
+          python -m pytest -m "smoke and not mutating"
+          --junitxml=reports/junit.xml --html=reports/report.html --self-contained-html
+
+      - name: Regression tests (everything except known bugs)
+        if: env.SUITE == 'regression'
+        run: >
+          python -m pytest -m "not known_bug and not mutating"
+          --junitxml=reports/junit.xml --html=reports/report.html --self-contained-html
+
+      - name: Custom selection
+        if: env.SUITE == 'custom'
         env:
-          TESTS: ${{ github.event.inputs.tests || 'test_case' }}
+          TESTS: ${{ github.event.inputs.tests }}
+        run: >
+          python -m pytest "$TESTS" -m "not mutating"
+          --junitxml=reports/junit.xml --html=reports/report.html --self-contained-html
+
+      - name: Known v3 bugs (does not fail the build)
+        if: always() && (env.SUITE == 'regression' || env.SUITE == 'known-bugs')
+        continue-on-error: true
+        run: >
+          python -m pytest -m known_bug
+          --junitxml=reports/known-bugs.xml --html=reports/known-bugs.html --self-contained-html
+
+      - name: Publish summary
+        if: always()
         run: |
-          mkdir -p reports
-          python -m pytest $TESTS \
-            --junitxml=reports/junit.xml \
-            --html=reports/report.html --self-contained-html
+          files=""
+          [ -f reports/junit.xml ] && files="reports/junit.xml"
+          [ -f reports/known-bugs.xml ] && files="$files reports/known-bugs.xml"
+          {
+            echo "## Staff Dashboard v3 UI tests: $SUITE"
+            echo
+            echo "Target: \`$BASE_URL\` · commit \`${GITHUB_SHA::7}\`"
+            echo
+            [ -n "$files" ] && python -m utils.ci_summary $files || echo "No test results."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload test report
         if: always() # upload even when tests fail
         uses: actions/upload-artifact@v4
         with:
-          name: test-report
+          name: test-report-${{ env.SUITE }}-${{ github.run_number }}
           path: reports/
-          retention-days: 14
+          retention-days: 7
