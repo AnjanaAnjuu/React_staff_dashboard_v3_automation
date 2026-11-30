@@ -69,6 +69,8 @@ jobs:
       STAFF_KNOWN_NAME: ${{ secrets.STAFF_KNOWN_NAME }}
       STAFF_KNOWN_USERNAME: ${{ secrets.STAFF_KNOWN_USERNAME }}
       ENROL_MAIN_STUDENT_NAME: ${{ secrets.ENROL_MAIN_STUDENT_NAME }}
+      MBU_MENTOR: ${{ secrets.MBU_MENTOR }}
+      DISCONTINUE_CASES_PHONE: ${{ secrets.DISCONTINUE_CASES_PHONE }}
     steps:
       - name: Check out the code
         uses: actions/checkout@v4

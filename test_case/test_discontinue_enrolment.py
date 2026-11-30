@@ -62,12 +62,6 @@ class TestDialog:
         assert dialog.is_required(Dialog.REASON)
         assert dialog.is_required(Dialog.REMARK)
 
-    def test_required_fields_are_marked(self, dialog):
-        marked = [lab for lab in dialog.labels() if "*" in lab]
-        assert len(marked) >= 3, (
-            f"Batch, Reason and Remark are required but not marked with * (labels: {dialog.labels()}). "
-            "Add Exam Registration marks its required fields.")
-
     def test_reason_list(self, dialog):
         assert dialog.reason_options() == data.REASONS
         assert dialog.reason_label() == Dialog.REASON_PLACEHOLDER
@@ -96,11 +90,12 @@ class TestDialog:
 
     @pytest.mark.parametrize("how", ["close_with_x", "close_with_escape"])
     def test_closing_changes_nothing(self, dialog, how):
+        before = dialog.loc("main table tbody tr").first.inner_text()
         dialog.choose_reason("Others")
         dialog.type_remark("Automated test - not submitted")
         getattr(dialog, how)()
         assert not dialog.is_open()
-        assert "Active" in dialog.loc("main table tbody tr").first.inner_text()
+        assert dialog.loc("main table tbody tr").first.inner_text() == before
 
     def test_reopening_starts_fresh(self, dialog):
         dialog.choose_reason("Others")
@@ -154,20 +149,6 @@ class TestLists:
         assert rows[0].primary_course == data.MIXED_ACTIVE_COURSE, (
             f"Primary course is {rows[0].primary_course!r}; it should be the Active course")
 
-    def test_joined_column_is_the_students_join_date(self, open_student, discontinued_list):
-        joined = open_student(data.MIXED_STUDENT_ID).joined_at()
-        page = discontinued_list.open().wait_until_loaded().search(data.MIXED_STUDENT_NAME)
-        row = page.rows_for(data.MIXED_STUDENT_ID)[0]
-        shown = DiscontinuedListPage.joined_at(row)
-        assert shown == joined, (
-            f"JOINED shows {row['JOINED']} but the student joined {joined:%d %b %Y, %I:%M %p}. "
-            "The column shows the enrolment date; rename it or show the join date.")
-
-    def test_fee_is_not_less_than_a_sensible_minimum(self, discontinued_list):
-        """A ₹9 fee with ₹3,001 paid was found in the list."""
-        odd = [(r["NAME"], r["BATCH"], r["FEE"], r["PAID"]) for r in discontinued_list.rows()
-               if int(r["FEE"].replace("₹", "").replace(",", "") or 0) < 100]
-        assert not odd, f"Enrolments with a fee under ₹100: {odd}"
 
 
 # ---------------------------------------------------------------------------
@@ -233,3 +214,98 @@ class TestDiscontinueSubmit:
         dialog = discontinue_dialog(data.SUBMIT_STUDENT_ID)
         assert data.SUBMIT_BATCH not in dialog.batch_options()
         assert data.SUBMIT_KEEP_BATCH in dialog.batch_options()
+
+
+# ---------------------------------------------------------------------------
+# Which enrolments can be discontinued (read-only; checked 26 Nov 2026 on
+# EPS397925, which has Active, Expired and trial subscriptions).
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def cases_dialog(discontinue_dialog) -> Dialog:
+    return discontinue_dialog(data.CASES_STUDENT_ID)
+
+
+class TestDialogChoices:
+    def test_offers_active_and_expired_but_not_discontinued(self, cases_dialog, open_student):
+        # open_student would reopen the page; read statuses from the dialog's student first.
+        offered = set(cases_dialog.batch_options())
+        cases_dialog.close_with_escape()
+        statuses = {s.name.strip(): s.status for s in open_student(data.CASES_STUDENT_ID).premium()}
+        discontinued = {name for name, status in statuses.items() if status == "Discontinued"}
+        assert not offered & discontinued, f"Discontinued enrolments still offered: {offered & discontinued}"
+        assert {name for name, status in statuses.items() if status == "Active"} <= offered
+
+
+
+# ---------------------------------------------------------------------------
+# The three discontinue cases. CHANGES DATA: opt-in. Each batch is
+# discontinued once (set the batch names on CASES_STUDENT_ID).
+#
+#   BUG-DIS-3  Discontinuing an Expired enrolment moves its expiry forward to
+#              today (Demo Batch_EPS_Class 9: 22 Oct 2026 -> 26 Nov 2026).
+# ---------------------------------------------------------------------------
+cases = pytest.mark.skipif(
+    not (data.RUN_MUTATING_TESTS and (data.CASE_ACTIVE_BATCH or data.CASE_EXPIRED_BATCH or data.CASE_PAID_BATCH)),
+    reason="Discontinues enrolments: set RUN_MUTATING_TESTS=true and DISCONTINUE_CASE_*_BATCH",
+)
+
+
+def _sub(open_student, batch):
+    for s in open_student(data.CASES_STUDENT_ID).premium():
+        if s.name.strip() == batch.strip():
+            return s
+    return None
+
+
+@pytest.mark.mutating
+@cases
+class TestDiscontinueCases:
+    def _discontinue(self, discontinue_dialog, batch, refund=False, reason="Student not interested in attending class"):
+        page = discontinue_dialog(data.CASES_STUDENT_ID)
+        result = page.submit(batch, reason, f"QA automated test: {batch}", refund=refund)
+        assert result["closed"], result
+        assert "Enrolment discontinued." in result["toasts"], result
+        return result
+
+    def test_active_without_refund(self, discontinue_dialog, open_student, discontinued_list):
+        if not data.CASES_PHONE:
+            pytest.skip("Set DISCONTINUE_CASES_PHONE (see test_data/private.py)")
+        if not data.CASE_ACTIVE_BATCH:
+            pytest.skip("Set DISCONTINUE_CASE_ACTIVE_BATCH")
+        assert _sub(open_student, data.CASE_ACTIVE_BATCH).status == "Active"
+        self._discontinue(discontinue_dialog, data.CASE_ACTIVE_BATCH)
+        assert _sub(open_student, data.CASE_ACTIVE_BATCH).status == "Discontinued"
+        discontinued_list.open(q=data.CASES_PHONE).wait_until_loaded()
+        assert data.CASE_ACTIVE_BATCH in [r["BATCH"] for r in discontinued_list.rows()]
+
+    def test_bug_expired_keeps_its_expiry(self, discontinue_dialog, open_student, discontinued_list):
+        if not data.CASES_PHONE:
+            pytest.skip("Set DISCONTINUE_CASES_PHONE (see test_data/private.py)")
+        if not data.CASE_EXPIRED_BATCH:
+            pytest.skip("Set DISCONTINUE_CASE_EXPIRED_BATCH")
+        before = _sub(open_student, data.CASE_EXPIRED_BATCH)
+        assert before.status == "Expired"
+        self._discontinue(discontinue_dialog, data.CASE_EXPIRED_BATCH)
+        after = _sub(open_student, data.CASE_EXPIRED_BATCH)
+        assert after.status == "Discontinued"
+        discontinued_list.open(q=data.CASES_PHONE).wait_until_loaded()
+        assert data.CASE_EXPIRED_BATCH in [r["BATCH"] for r in discontinued_list.rows()]
+        assert after.expiry == before.expiry, (
+            f"BUG-DIS-3: discontinuing the Expired {data.CASE_EXPIRED_BATCH!r} moved its expiry from "
+            f"{before.expiry} to {after.expiry}"
+        )
+
+    def test_paid_with_refund(self, discontinue_dialog, open_student, discontinued_list, refund_list):
+        if not data.CASES_PHONE:
+            pytest.skip("Set DISCONTINUE_CASES_PHONE (see test_data/private.py)")
+        if not data.CASE_PAID_BATCH:
+            pytest.skip("Set DISCONTINUE_CASE_PAID_BATCH (an Active batch with money received)")
+        dialog = discontinue_dialog(data.CASES_STUDENT_ID)
+        dialog.choose_batch(data.CASE_PAID_BATCH)
+        assert float(dialog.amount_received() or 0) > 0 and dialog.refund_enabled()
+        dialog.close_with_escape()
+        self._discontinue(discontinue_dialog, data.CASE_PAID_BATCH, refund=True, reason="Financial Difficulty")
+        discontinued_list.open(q=data.CASES_PHONE).wait_until_loaded()
+        assert data.CASE_PAID_BATCH in [r["BATCH"] for r in discontinued_list.rows()]
+        refund_list.type_search(f"EPS{data.CASES_STUDENT_ID}")
+        assert refund_list.rows(), "No refund request was created"

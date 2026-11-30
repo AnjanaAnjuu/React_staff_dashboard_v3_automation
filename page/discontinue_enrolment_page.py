@@ -88,7 +88,16 @@ class DiscontinueEnrolmentPage(BasePage):
         return self._el(self.BATCH).inner_text().strip()
 
     def reason_options(self) -> list[str]:
-        return self._select_after(self.REASON).evaluate(_SELECT_OPTIONS_JS)
+        options = self._select_after(self.REASON).evaluate(_SELECT_OPTIONS_JS)
+        if options:
+            return options
+        # The hidden <select> isn't always filled; read the open list instead.
+        self._el(self.REASON).click()
+        self.wait_until(lambda: self.any_visible(self.OPTION), "Reason list did not open")
+        options = [t.strip() for t in self.loc(self.OPTION).all_inner_texts() if t.strip()]
+        self.press_escape()
+        self.wait_until(lambda: not self.any_visible(self.OPTION), "Reason list did not close")
+        return options
 
     def reason_label(self) -> str:
         return self._el(self.REASON).inner_text().strip()
@@ -174,35 +183,64 @@ _READ_DISCONTINUED_JS = """
 
 
 class DiscontinuedListPage(BasePage):
+    """Enrolments > Discontinued (/enrolments/discontinued).
+
+    "Premium enrolments that were discontinued." Search "Name or phone"
+    (URL ?q=), table JOINED (when the enrolment was created), NAME, PHONE,
+    BATCH, FEE, PAID, LEAD SCORE, ACTIONS (Details), 50 per page, newest
+    JOINED first. Every column except BATCH and ACTIONS sorts (URL
+    ?sort=&dir=). The list API is slow on dev (5-25 s), so waits are long.
+    """
+
     PATH = "/enrolments/discontinued"
     HEADING = "xpath=//main//h1[normalize-space()='Discontinued']"
+    DESCRIPTION = "xpath=//main//h1[normalize-space()='Discontinued']/following-sibling::p[1]"
     SEARCH = "main input[type='search']"
     LIVE = "main [aria-live]"
     LINKS = "main table tbody a[href^='/students/']"
-    EMPTY = "xpath=//main//tbody//*[starts-with(normalize-space(),'No ')]"
+    HEADERS = "main table thead th"
+    # The empty state is one cell spanning the table (a student can be called "No name").
+    EMPTY = "main table tbody td[colspan]"
     LOADING = "main [data-slot='list-loading']"
+    NEXT_PAGE = "main button[aria-label='Next page']"
     EXPECTED_COLUMNS = ["JOINED", "NAME", "PHONE", "BATCH", "FEE", "PAID", "LEAD SCORE", "ACTIONS"]
+    SORTABLE = ["JOINED", "NAME", "PHONE", "FEE", "PAID", "LEAD SCORE"]
+    DESCRIPTION_TEXT = "Premium enrolments that were discontinued."
+    PAGE_SIZE = 50
+    LOAD_TIMEOUT = 90
 
     def __init__(self, page: Page, base_url: str, timeout: int = 20) -> None:
         super().__init__(page, timeout)
         self.base_url = base_url.rstrip("/")
 
     def url(self, **params) -> str:
-        query = urlencode(params)
+        query = urlencode({k: v for k, v in params.items() if v not in (None, "")})
         return f"{self.base_url}{self.PATH}" + (f"?{query}" if query else "")
 
     def open(self, **params) -> "DiscontinuedListPage":
         self.open_url(self.url(**params))
         return self
 
+    def is_loading(self) -> bool:
+        cell = self.loc(self.EMPTY)
+        return (self.exists(self.LOADING) or "Updating results" in self.live_text()
+                or (bool(cell.count()) and "Loading" in cell.first.inner_text()))
+
     def wait_until_loaded(self) -> "DiscontinuedListPage":
-        self.wait_until(
-            lambda: (self.exists(self.LINKS) or self.exists(self.EMPTY))
-            and not self.exists(self.LOADING)
-            and "Updating results" not in self.live_text(),
-            "Discontinued list did not load",
-        )
+        self.wait_until(lambda: (self.exists(self.LINKS) or self.exists(self.EMPTY)) and not self.is_loading(),
+                        "Discontinued list did not load", timeout=self.LOAD_TIMEOUT)
         return self
+
+    def query_params(self) -> dict[str, str]:
+        from urllib.parse import parse_qs, urlparse
+        return {k: v[0] for k, v in parse_qs(urlparse(self.current_url()).query).items()}
+
+    # --------------------------------------------------------------- reading
+    def heading(self) -> str:
+        return self.text_of(self.HEADING)
+
+    def description(self) -> str:
+        return self.text_of(self.DESCRIPTION)
 
     def live_text(self) -> str:
         return " / ".join(self.texts(self.LIVE))
@@ -212,21 +250,65 @@ class DiscontinuedListPage(BasePage):
         return int(m.group(1).replace(",", "")) if m else 0
 
     def column_headers(self) -> list[str]:
-        return [t.strip().upper() for t in self.loc("main table thead th").all_inner_texts()]
+        return [t.strip().upper() for t in self.loc(self.HEADERS).all_inner_texts()]
+
+    def sortable_columns(self) -> list[str]:
+        headers = self.loc(self.HEADERS)
+        return [headers.nth(i).inner_text().strip().upper() for i in range(headers.count())
+                if headers.nth(i).locator("button").count()]
+
+    def sort_state(self) -> dict[str, str]:
+        headers = self.loc(self.HEADERS)
+        out = {}
+        for i in range(headers.count()):
+            sort = headers.nth(i).get_attribute("aria-sort")
+            if sort in ("ascending", "descending"):
+                out[headers.nth(i).inner_text().strip().upper()] = sort
+        return out
 
     def rows(self) -> list[dict]:
-        return self.js(_READ_DISCONTINUED_JS)
+        """[{'JOINED', 'NAME', 'PHONE', 'BATCH', 'FEE', 'PAID', 'LEAD SCORE', '__href'}]"""
+        return [] if self.is_empty() else self.js(_READ_DISCONTINUED_JS)
 
     def rows_for(self, student_id: str) -> list[dict]:
         return [r for r in self.rows() if r["__href"].rstrip("/").endswith(f"/{student_id}")]
 
+    def is_empty(self) -> bool:
+        return not self.exists(self.LINKS) and self.exists(self.EMPTY)
+
+    def empty_message(self) -> str:
+        cell = self.loc(self.EMPTY)
+        return cell.first.inner_text().strip() if cell.count() else ""
+
+    # --------------------------------------------------------------- actions
+    def _signature(self) -> str:
+        return "|".join(r["__href"] + r.get("BATCH", "") for r in self.rows())
+
+    def _after(self, action) -> "DiscontinuedListPage":
+        before = (self.current_url(), self.live_text(), self._signature())
+        action()
+        self.try_wait(lambda: self.is_loading()
+                      or (self.current_url(), self.live_text(), self._signature()) != before, self.timeout)
+        return self.wait_until_loaded()
+
     def search(self, text: str) -> "DiscontinuedListPage":
         box = self.visible(self.SEARCH)
-        box.click()
-        box.fill("")
-        box.press_sequentially(text)
-        self.wait_until(lambda: text.strip() in self.live_text() or self.exists(self.EMPTY))
+
+        def type_it():
+            box.click()
+            box.fill("")
+            if text:
+                box.press_sequentially(text)
+
+        self._after(type_it)
+        self.wait_until(lambda: self.query_params().get("q", "").strip() == text.strip(),
+                        f"Search {text!r} never reached the URL", timeout=self.LOAD_TIMEOUT)
         return self.wait_until_loaded()
+
+    def sort_by(self, column: str) -> "DiscontinuedListPage":
+        headers = self.loc(self.HEADERS)
+        index = next(i for i in range(headers.count()) if headers.nth(i).inner_text().strip().upper() == column.upper())
+        return self._after(lambda: headers.nth(index).locator("button").first.click())
 
     @staticmethod
     def joined_at(row: dict) -> datetime:

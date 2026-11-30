@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import os
 
+from test_data.private import private
+
 # A student with one Active enrolment and nothing paid .
-ACTIVE_ONLY_STUDENT_ID = os.getenv("DISCONTINUE_ACTIVE_STUDENT_ID", "772007")
+# (772007 was deleted on dev; 397925 is the internal test student "Eduport tech".)
+ACTIVE_ONLY_STUDENT_ID = os.getenv("DISCONTINUE_ACTIVE_STUDENT_ID", "397925")
 # A student with one Active and one Discontinued enrolment (REHAN MOHAMED).
 MIXED_STUDENT_ID = os.getenv("DISCONTINUE_MIXED_STUDENT_ID", "749588")
 MIXED_ACTIVE_BATCH = os.getenv("DISCONTINUE_MIXED_ACTIVE_BATCH", "Mission 49 - Class 10 CBSE Crash(2026-27) - B1")
@@ -42,3 +45,12 @@ SUBMIT_STUDENT_ID = os.getenv("DISCONTINUE_SUBMIT_STUDENT_ID")
 SUBMIT_BATCH = os.getenv("DISCONTINUE_SUBMIT_BATCH")
 SUBMIT_KEEP_BATCH = os.getenv("DISCONTINUE_SUBMIT_KEEP_BATCH")
 SUBMIT_REASON = os.getenv("DISCONTINUE_SUBMIT_REASON", "Others")
+
+# --- Discontinue cases checked on develop on 26 Nov 2026 (EPS397925) ---
+CASES_STUDENT_ID = os.getenv("DISCONTINUE_CASES_STUDENT_ID", "397925")
+CASES_PHONE = private("DISCONTINUE_CASES_PHONE")  # that student's 10-digit phone: see test_data/private.py
+# For TestDiscontinueCases (opt-in): an Active batch, an Expired batch and a
+# paid Active batch on CASES_STUDENT_ID, each discontinued once.
+CASE_ACTIVE_BATCH = os.getenv("DISCONTINUE_CASE_ACTIVE_BATCH", "")
+CASE_EXPIRED_BATCH = os.getenv("DISCONTINUE_CASE_EXPIRED_BATCH", "")
+CASE_PAID_BATCH = os.getenv("DISCONTINUE_CASE_PAID_BATCH", "")

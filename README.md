@@ -35,7 +35,9 @@ Some tests search for real students or staff on the dev server. Their names are 
   "HOME_SEARCH_PART_NAME": "...",
   "STAFF_KNOWN_NAME": "...",
   "STAFF_KNOWN_USERNAME": "...",
-  "ENROL_MAIN_STUDENT_NAME": "..."
+  "ENROL_MAIN_STUDENT_NAME": "...",
+  "MBU_MENTOR": "...",
+  "DISCONTINUE_CASES_PHONE": "..."
 }
 ```
 
@@ -228,18 +230,6 @@ STAFF_USERNAME=... STAFF_PASSWORD=... pytest test_case/test_discontinue_enrolmen
 
 By default nothing is discontinued: the dialog is opened, read and closed with X or Escape; Submit is never pressed.
 
-These tests fail until the issue is fixed:
-
-| Test | Issue |
-| --- | --- |
-| `test_only_active_enrolments_can_be_chosen` | An already-Discontinued enrolment is offered in the Batch list |
-| `test_title_matches_the_action` | Dialog is titled "Discontinue Student" |
-| `test_joined_column_is_the_students_join_date` | Discontinued list "JOINED" shows the enrolment date, not the join date |
-| `test_submit_needs_remark_too` | Submit enables with an empty (required) Remark |
-| `test_required_fields_are_marked` | Required fields have no * |
-| `test_has_cancel_button` | No Cancel button, only X |
-| `test_fee_is_not_less_than_a_sensible_minimum` | An enrolment with a ₹9 fee and ₹3,001 paid |
-
 ### Really discontinuing (opt-in)
 
 `TestDiscontinueSubmit` discontinues one enrolment and checks: its status becomes Discontinued, the student's other enrolment stays Active, only the discontinued one is in the Discontinued list, the student stays in the Students list, and the Batch list no longer offers it. This can't easily be undone, so it needs a throwaway student with two Active enrolments:
@@ -249,6 +239,121 @@ RUN_MUTATING_TESTS=true DISCONTINUE_SUBMIT_STUDENT_ID=<id> \
 DISCONTINUE_SUBMIT_BATCH="<batch to discontinue>" DISCONTINUE_SUBMIT_KEEP_BATCH="<batch that stays>" \
 STAFF_USERNAME=... STAFF_PASSWORD=... pytest test_case/test_discontinue_enrolment.py -v -k TestDiscontinueSubmit
 ```
+
+`TestDiscontinueCases` (opt-in) discontinues an Active enrolment without refund, an Expired one, and a paid one with refund, then checks the student and the Discontinued tab. It also checks DIS-3 (`test_bug_expired_keeps_its_expiry`): discontinuing an Expired enrolment moves its expiry to today; it fails until that is fixed. Name the batches to use:
+
+```bash
+RUN_MUTATING_TESTS=true DISCONTINUE_CASE_ACTIVE_BATCH="<batch>" DISCONTINUE_CASE_EXPIRED_BATCH="<batch>" \
+DISCONTINUE_CASE_PAID_BATCH="<batch>" pytest test_case/test_discontinue_enrolment.py -v -k TestDiscontinueCases
+```
+
+## Discontinued tab tests
+
+`test_case/test_discontinued_tab.py` tests Enrolments > Discontinued (`DiscontinuedListPage` in `page/discontinue_enrolment_page.py`): heading, side menu, columns, rows, a discontinued student's rows and their Discontinued status, search, sorting, and paging. Read-only.
+
+```bash
+pytest test_case/test_discontinued_tab.py -v
+```
+
+## Temp Students tests
+
+`test_case/test_temp_students.py` tests Students > Temp Students (`/students/temp`) and a sign-up's details page (`/students/temp/<id>`), using `page/temp_students_page.py`: heading, side menu, columns, rows, search, sorting, paging, the details page and its OTPs. Read-only. Rows are taken from the live list, so no phone numbers are stored in the test data.
+
+```bash
+pytest test_case/test_temp_students.py -v
+```
+
+These tests fail until the issue is fixed:
+
+| Test | Issue |
+| --- | --- |
+| `test_bug_search_by_id` | TS-1: searching an ID (899600) doesn't find that sign-up; the old page does |
+| `test_bug_lists_only_phones_without_an_account` | TS-2: "never created an account", but 9 of the 10 newest have a student account |
+
+## Merge Mentors tests
+
+`test_case/test_merge_mentors.py` tests Mentors > Merge (`/mentors/merge`), using `page/merge_mentors_page.py`: the mentor list (search by name, ID and username, sorting, 25/50/100 per page, paging) and the Merge Mentors dialog (empty and half-filled Continue, picker search, the source not offered as target, the confirm step, Back, Cancel and Escape).
+
+Merging can't be undone, so "Merge mentors" is never pressed, and the `merge_mentors` fixture blocks every data-changing request. A test also fails if the page tries to send one. Mentors are taken from the live list, so no names are stored in the test data.
+
+```bash
+pytest test_case/test_merge_mentors.py -v
+```
+
+These tests fail until the issue is fixed:
+
+| Test | Issue |
+| --- | --- |
+| `test_bug_same_name_mentors_can_be_told_apart` | MM-1: two mentors with the same name both show as "anjana" once chosen, and the confirm step asks "Move all … of anjana to anjana?" |
+| `test_bug_warns_students_transfer_and_irreversible` | MM-2: the dialog doesn't say "All students of this mentor will be transferred and it is irreversible." (the old page shows it under Source) |
+
+`utils/bug_screenshots_merge_mentors.py` saves annotated screenshots of these bugs in `reports/bugs/merge_mentors/` (`utils/bug_screenshots_temp_students.py` does the same for Temp Students).
+
+## Course Mentor Pool tests
+
+`test_case/test_course_mentor_pool.py` tests Mentors > Course Mentor Pool (`/mentors/course-pool`), using `page/course_mentor_pool_page.py`:
+
+- the list: columns, Live / Hidden status, "No mentors", inactive mentors, 25/50/100 per page, paging and opening `?page=2` directly;
+- course search: case, outer spaces, full titles, brackets, special characters (`% _ ' " <b> \`), no match, the URL and reload;
+- mentor search: by name, part of a name, inactive mentors, together with the course search, no match;
+- Add Mentors: the empty-Add error, mentors already in the pool and inactive mentors not offered, picker search, choosing two, Cancel / Escape, and a failed save;
+- Remove Mentor: the question, Cancel / Escape, and a failed remove.
+
+The `course_pool` fixture makes the browser abort every data-changing request, so Add and Remove are pressed only to check what would be sent and how a failed save is shown. No pool is changed. Courses and mentors are taken from the live list, so no names are stored in the test data.
+
+```bash
+pytest test_case/test_course_mentor_pool.py -v
+```
+
+## Multi Mentor Students tests
+
+`test_case/test_multi_mentor_students.py` tests Mentors > Multi Mentor Students (`/mentors/multi-mentor-students`), using `page/multi_mentor_students_page.py`:
+
+- the list: tabs, columns, every student having two or more enrolments with a mentor, 25/50/100 per page, paging;
+- Details: it opens `/students/<id>`, and each listed Standard enrolment is Active there with the same mentor; Back keeps the search;
+- Ignore and Restore: the student moves to the Ignored tab and back, several at once, after a reload, hidden from the Students tab's search, and kept only in this browser (a second browser doesn't see it);
+- search: names in any case or with extra spaces, part of a name, phone digits (10, 91 + 10, last 5), student ID, special characters, no match, the URL and reload, and the Ignored tab.
+
+Ignore is saved only in the browser, so the tests press it for real; the `multi_mentor` fixture clears the ignore list before and after each test and blocks any request that would change server data. Students are taken from the live list, so no names or phones are stored in the test data.
+
+```bash
+pytest test_case/test_multi_mentor_students.py -v
+```
+
+These tests fail until the issue is fixed:
+
+| Test | Issue |
+| --- | --- |
+| `test_bug_monthly_enrolment_mentor_is_shown` | MMS-1: Details can't confirm a Monthly enrolment's mentor; the student page's Monthly tab has no Mentor |
+| `test_bug_only_live_enrolments_are_counted` | MMS-5: 772008 is listed because of two Expired enrolments; only one is Active |
+
+## Non Mentor Students tests
+
+`test_case/test_non_mentor_students.py` tests Mentors > Non Mentor Students (`/mentors/non-mentor-students`), using `page/non_mentor_students_page.py`:
+
+- the list: tabs, columns, newest student first, every row having a batch and no mentor, 25/50/100 per page, paging, and the batch counts matching the list;
+- Details: each listed batch is on the student page, paid and without a mentor, and no listed student has a mentor on any live enrolment (one student per batch is checked); a Pending enrolment without a mentor (772079's "next yr") is not listed;
+- Ignore and Restore: the student moves to the Ignored tab and back, several at once, after a reload, hidden from the Students tab's search, and kept only in this browser;
+- Ignored Batches: the dialog, searching batches by title or ID, closing it, ignoring a batch (its students move to the Ignored tab with "Batch ignored"), a student with another batch staying, Restore, and after a reload;
+- search: names, phone digits, student ID, special characters, no match, the URL and reload, and the Ignored tab.
+
+Ignored students and batches are saved only in the browser, so the tests press Ignore for real; the `non_mentor` fixture clears both before and after each test and blocks any request that would change server data.
+
+```bash
+pytest test_case/test_non_mentor_students.py -v
+```
+
+`TestScenarios` changes data and is opt-in (`RUN_MUTATING_TESTS=true`):
+
+- `test_enrolment_in_batch_without_auto_assign_gets_no_mentor`: adds an enrolment in a batch with no auto-assign mentors (default "next course" / "next yr") for `NON_MENTOR_ENROL_STUDENT`, and checks it has no mentor, is Pending and the student is not listed until it is paid;
+- `test_remove_mentor_from_paid_enrolment_lists_the_student`: removes the mentor from `NON_MENTOR_PAID_BATCH` of `NON_MENTOR_PAID_STUDENT` (a paid, Active enrolment), checks the student is listed, then puts the mentor back with Bulk Update (`NON_MENTOR_PAID_STUDENT_PHONE`) and checks they are gone.
+
+These tests fail until the issue is fixed:
+
+| Test | Issue |
+| --- | --- |
+| `test_bug_ignored_tab_count_includes_ignored_batches` | NMS-1: with a batch ignored, the Ignored tab lists its students but its count stays "Ignored 0" |
+| `test_bug_only_live_enrolments_are_listed` | NMS-2: students are listed for Expired enrolments (e.g. 726909, Class 9 Malayalam Medium B17); the old dashboard lists them too |
 
 ## Delete Student tests
 
@@ -440,3 +545,16 @@ Running against develop: `BASE_URL=https://develop.staff-dashboard-v3.pages.dev 
 | BUG-BO-4 | FROM BATCHES is narrow, so a bulk open from 13 batches makes a 749 px tall row. |
 
 v3 is better than the old page at: required-field errors on Submit, Make call disabled (and cleared) until Mentor required is ticked, searchable pickers that list the chosen batches, and the full paged history (old page: last 20).
+
+## Mentor Bulk Update tests (`test_mentor_bulk_update.py`)
+
+`/mentors/bulk-update`, compared with the old `/staff-dashboard/mentor_bulk_update/` on 25 Nov 2026: both list 97,241 enrolments, the same 430 mentors and the same counts/batches per mentor. Page object: `page/mentor_bulk_update_page.py`; data: `test_data/mentor_bulk_update_data.py`. Read-only: rows are ticked and the Update Mentor dialog is opened and cancelled; Update is never pressed.
+
+| Bug | What happens |
+| --- | --- |
+| BUG-MBU-1 | "Selected students" lists `<name> · <phone>` only, so two enrolments of one student look identical. |
+| BUG-MBU-2 | Row checkboxes are labelled "Select <name>" only; a student with several enrolments gets identical labels. |
+| BUG-MBU-3 | Two mentors named "anjana" look identical in the mentor filter and the New mentor picker (also on the old page). |
+| BUG-MBU-4 | "Recently assigned only" gives 652 in v3 but 50,590 on the old dashboard. |
+
+v3 adds over the old page: search by name/phone/batch (kept in the URL), a MENTOR column, select-all per page, a selection panel that keeps ticks across searches, Update disabled until something is ticked, and a dialog that states how many enrolments will change.

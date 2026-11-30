@@ -20,8 +20,14 @@ from page.student_activity_page import StudentActivityPage
 from page.referrals_page import ReferralsPage
 from page.staff_activity_page import StaffActivityPage
 from page.bulk_open_page import BulkOpenPage
+from page.mentor_bulk_update_page import MentorBulkUpdatePage
 from page.discontinue_enrolment_page import DiscontinuedListPage, DiscontinueEnrolmentPage
 from page.joined_today_page import JoinedTodayPage
+from page.course_mentor_pool_page import CourseMentorPoolPage
+from page.merge_mentors_page import MergeMentorsPage
+from page.multi_mentor_students_page import MultiMentorStudentsPage
+from page.non_mentor_students_page import NonMentorStudentsPage
+from page.temp_students_page import TempStudentDetailsPage, TempStudentsPage
 from page.mentor_auto_assign_page import AutoAssignPage
 from page.refund_details_page import RefundDetailsPage
 from page.refund_requests_page import RefundRequestDetailsPage, RefundRequestsPage
@@ -373,12 +379,128 @@ def bulk_open(staff_session, settings):
 
 
 @pytest.fixture
+def mentor_bulk_update(staff_session, settings):
+    """Factory: open Mentors > Bulk Update (optional URL params). Clears any
+    selection and closes the dialog afterwards. Never presses Update."""
+    pages = []
+
+    def _open_mbu(**params) -> MentorBulkUpdatePage:
+        _reset(staff_session.page)
+        page = MentorBulkUpdatePage(staff_session.page, settings.base_url, max(settings.timeout, 30))
+        _open(page, page.url(**params), MentorBulkUpdatePage.SEARCH, settings, staff_session)
+        pages.append(page)
+        return page.wait_until_loaded()
+
+    yield _open_mbu
+    for page in pages:
+        try:
+            if page.any_visible(MentorBulkUpdatePage.DIALOG):
+                page.cancel_dialog()
+            page.clear_selection()
+        except Exception:
+            pass
+
+
+@pytest.fixture
 def discontinued_list(staff_session, settings):
     """Enrolments > Discontinued, in the shared logged-in page."""
     _reset(staff_session.page)
     page = DiscontinuedListPage(staff_session.page, settings.base_url, settings.timeout)
     _open(page, page.url(), DiscontinuedListPage.HEADING, settings, staff_session)
     return page.wait_until_loaded()
+
+
+@pytest.fixture
+def temp_students(staff_session, settings):
+    """Students > Temp Students, in the shared logged-in page."""
+    _reset(staff_session.page)
+    page = TempStudentsPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), TempStudentsPage.SEARCH, settings, staff_session)
+    return page.wait_until_loaded()
+
+
+@pytest.fixture
+def temp_student(staff_session, settings):
+    """Factory: open /students/temp/<id>."""
+
+    def _open_temp(temp_id) -> TempStudentDetailsPage:
+        _reset(staff_session.page)
+        page = TempStudentDetailsPage(staff_session.page, settings.base_url, settings.timeout)
+        _open(page, page.url(temp_id), TempStudentDetailsPage.READY, settings, staff_session)
+        return page.wait_until_loaded()
+
+    return _open_temp
+
+
+@pytest.fixture
+def merge_mentors(staff_session, settings):
+    """Mentors > Merge, in the shared logged-in page. Data-changing requests are
+    blocked for the whole test, so nothing can be merged."""
+    _reset(staff_session.page)
+    page = MergeMentorsPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), MergeMentorsPage.SEARCH, settings, staff_session)
+    page.wait_until_loaded().block_writes()
+    yield page
+    staff_session.page.unroute("**/*")
+    assert not page.sent_writes, f"The page tried to change data: {page.sent_writes}"
+
+
+@pytest.fixture
+def course_pool(staff_session, settings):
+    """Mentors > Course Mentor Pool, in the shared logged-in page. Data-changing
+    requests are blocked for the whole test (and recorded in ``sent_writes``),
+    so Add and Remove can be pressed without changing any pool."""
+    _reset(staff_session.page)
+    page = CourseMentorPoolPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), CourseMentorPoolPage.COURSE_SEARCH, settings, staff_session)
+    page.wait_until_loaded().block_writes()
+    yield page
+    staff_session.page.unroute("**/*")
+
+
+@pytest.fixture
+def multi_mentor(staff_session, settings):
+    """Mentors > Multi Mentor Students, in the shared logged-in page. Ignore is
+    kept only in this browser, so its list is cleared before and after each
+    test; any request that would change server data is blocked."""
+    _reset(staff_session.page)
+    page = MultiMentorStudentsPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), MultiMentorStudentsPage.SEARCH, settings, staff_session)
+    page.clear_ignored()
+    page.block_writes().open()
+    yield page
+    staff_session.page.unroute("**/*")
+    if MultiMentorStudentsPage.PATH in page.current_url() or "/students/" in page.current_url():
+        page.clear_ignored()
+    assert not page.sent_writes, f"The page tried to change data: {page.sent_writes}"
+
+
+@pytest.fixture
+def non_mentor(staff_session, settings):
+    """Mentors > Non Mentor Students, in the shared logged-in page. Ignored
+    students and batches are kept only in this browser, so both lists are
+    cleared before and after each test; any request that would change server
+    data is blocked."""
+    _reset(staff_session.page)
+    page = NonMentorStudentsPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), NonMentorStudentsPage.SEARCH, settings, staff_session)
+    page.clear_ignored()
+    page.block_writes().open()
+    yield page
+    staff_session.page.unroute("**/*")
+    if NonMentorStudentsPage.PATH in page.current_url() or "/students/" in page.current_url():
+        page.clear_ignored()
+    assert not page.sent_writes, f"The page tried to change data: {page.sent_writes}"
+
+
+@pytest.fixture
+def non_mentor_writable(staff_session, settings):
+    """Non Mentor Students WITHOUT the write block, for the opt-in scenarios."""
+    _reset(staff_session.page)
+    page = NonMentorStudentsPage(staff_session.page, settings.base_url, settings.timeout)
+    _open(page, page.url(), NonMentorStudentsPage.SEARCH, settings, staff_session)
+    page.clear_ignored()
+    yield page.open()
 
 
 @pytest.fixture
