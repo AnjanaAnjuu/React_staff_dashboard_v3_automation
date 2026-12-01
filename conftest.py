@@ -27,6 +27,7 @@ from page.course_mentor_pool_page import CourseMentorPoolPage
 from page.merge_mentors_page import MergeMentorsPage
 from page.multi_mentor_students_page import MultiMentorStudentsPage
 from page.non_mentor_students_page import NonMentorStudentsPage
+from page.pay_page import EnrolmentPaymentsPage, PayPage
 from page.temp_students_page import TempStudentDetailsPage, TempStudentsPage
 from page.mentor_auto_assign_page import AutoAssignPage
 from page.refund_details_page import RefundDetailsPage
@@ -567,3 +568,42 @@ def enrolment_page(driver, settings):
     page = AddEnrolmentPage(driver, settings.timeout, settings.base_url).open(settings.student_url)
     page.login_if_required(settings.username, settings.password)
     return page
+
+
+# ---------------------------------------------------------------------------
+# Student Pay Page (public, no staff login)
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def pay_page(browser, settings):
+    """Factory: open /pay/<token> in a fresh, logged-out page with every write
+    blocked (no payment can start). Pass viewport={...} for a phone size."""
+    contexts = []
+
+    def _open_pay(tok: str | None = None, viewport=None, wait: bool = True) -> PayPage:
+        context = browser.new_context(viewport=viewport or VIEWPORT, is_mobile=bool(viewport),
+                                      has_touch=bool(viewport))
+        context.set_default_timeout(settings.timeout * 1000)
+        contexts.append(context)
+        page = PayPage(context.new_page(), settings.base_url, settings.timeout).block_writes()
+        if tok is not None:
+            page.open_url(page.url(tok))
+            if wait:
+                page.wait_until_loaded()
+        return page
+
+    yield _open_pay
+    for context in contexts:
+        context.close()
+
+
+@pytest.fixture
+def enrolment_payments(staff_session, settings):
+    """Factory: open the staff Payments page of an enrolment (read only)."""
+
+    def _open_payments(enrolment_id) -> EnrolmentPaymentsPage:
+        _reset(staff_session.page)
+        page = EnrolmentPaymentsPage(staff_session.page, settings.base_url, settings.timeout)
+        _open(page, page.url(enrolment_id), EnrolmentPaymentsPage.READY, settings, staff_session)
+        return page.wait_until_loaded()
+
+    return _open_payments

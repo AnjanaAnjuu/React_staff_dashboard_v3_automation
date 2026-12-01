@@ -75,7 +75,9 @@ class AddEnrolmentPage(BasePage):
     URL = "https://staff-dashboard-v3.pages.dev/students/720134"
 
     ADD_ENROLMENT = "xpath=//main//button[normalize-space()='Add Enrolment']"
-    DIALOG = "xpath=//*[@role='dialog'][.//*[normalize-space()='Standard enrolment']]"
+    # The dialog is titled "Add Enrolment", then "Review" on the review screen.
+    # (Until Nov 2026 it had "Standard enrolment" / "Monthly subscription" tabs.)
+    DIALOG = "xpath=//*[@role='dialog'][.//h2[normalize-space()='Add Enrolment' or normalize-space()='Review']]"
     TAB_STANDARD = "xpath=//*[@role='dialog']//*[@role='tab'][normalize-space()='Standard enrolment']"
     TAB_MONTHLY = "xpath=//*[@role='dialog']//*[@role='tab'][normalize-space()='Monthly subscription']"
     REVIEW = "xpath=//*[@role='dialog']//button[normalize-space()='Review']"

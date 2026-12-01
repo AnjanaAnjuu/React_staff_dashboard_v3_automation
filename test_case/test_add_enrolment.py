@@ -1,5 +1,10 @@
 """Tests for Add Enrolment on a student's page (/students/<id>).
 
+Known v3 bugs (test_bug_*):
+* ADE-1  EMI with a balance that doesn't split evenly: the form's first payment
+         + balance is ₹1 short of the fee, and Review quietly adds the ₹1 to the
+         first payment.
+
 Read-only by default: they fill the form, open the Review screen and close
 the dialog, but never press "Confirm enrolment". TestCreateEnrolment really
 creates an enrolment and runs only with RUN_MUTATING_TESTS=true and
@@ -163,6 +168,20 @@ class TestEMI:
         assert len(schedule) == count + 1
         assert sum(a for _, _, a in schedule) == data.PAID_FEE
 
+    def test_bug_form_first_payment_and_balance_add_up(self):
+        """ADE-1: when the balance doesn't split evenly, the form shows the typed first
+        payment and a balance ₹1 short (₹3,000 + ₹4,998 on ₹7,999); Review then
+        silently changes the first payment to ₹3,001."""
+        count = 3
+        first = 3000 + (0 if (data.PAID_FEE - 3000) % count else 1)  # leave a remainder
+        self.form.type_into("first_payment", str(first))
+        self.form.set_instalments(count)
+        form_first = rupees(self.form.value("first_payment"))
+        form_balance = rupees(self.form.value("balance"))
+        assert self.form.try_review() == []
+        review_first = rupees(self.form.review_summary()["First payment"])
+        assert (form_first + form_balance, form_first) == (data.PAID_FEE, review_first)
+
     def test_last_instalment_after_batch_end(self):
         self.form.type_into("first_payment", "3000")
         self.form.set_instalments(5, 3)
@@ -187,6 +206,7 @@ class TestOtherRules:
 # Monthly subscription
 # ---------------------------------------------------------------------------
 class TestMonthly:
+    @pytest.mark.skip(reason="Add Enrolment has no Monthly subscription tab since Nov 2026 (develop)")
     def test_plan_shown_after_choosing_batch(self, form):
         form.switch_to("monthly")
         form.choose_course(grade=data.MONTHLY_GRADE, course=data.MONTHLY_COURSE)

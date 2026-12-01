@@ -429,13 +429,57 @@ STAFF_USERNAME=... STAFF_PASSWORD=... pytest test_case/test_mentor_auto_assign.p
 
 ## Add Enrolment tests
 
-`test_case/test_add_enrolment.py` tests the Add Enrolment dialog on a student's page using `page/add_enrolment_page.py` (rewritten: tabs, grade/course/batch, fee, discount and reason, Full / Partial / EMI, subject wise, tag, sales person, Review summary and payment schedule). Several students are used: `ENROL_STUDENT_IDS` (default `772079,772031,772025`).
+`test_case/test_add_enrolment.py` tests the Add Enrolment dialog on a student's page using `page/add_enrolment_page.py` (grade/course/batch, fee, discount and reason, Full / Partial / EMI, subject wise, tag, sales person, Review summary and payment schedule). Several students are used: `ENROL_STUDENT_IDS` (default `772079,772031,779533`).
 
 ```bash
 STAFF_USERNAME=... STAFF_PASSWORD=... pytest test_case/test_add_enrolment.py -v
 ```
 
 Read-only by default: forms are filled and the Review screen opened, but "Confirm enrolment" is never pressed. `TestCreateEnrolment` creates a real (Pending) enrolment and needs `RUN_MUTATING_TESTS=true ENROL_CREATE_STUDENT_ID=<throwaway id>`.
+
+The dialog no longer has a "Monthly subscription" tab (develop, Dec 2026), so `TestMonthly` is skipped.
+
+These tests fail until the issue is fixed:
+
+| Test | Issue |
+| --- | --- |
+| `test_bug_form_first_payment_and_balance_add_up` | ADE-1: EMI where the balance doesn't split evenly. The form shows the typed first payment and a balance that is ₹1–2 short of the fee (₹3,000 + ₹4,998 on ₹7,999), and Review quietly raises the first payment (₹3,001) |
+
+## Student Pay Page tests
+
+`test_case/test_pay_page.py` tests the public Student Pay Page (`/pay/<token>`, no login), using `page/pay_page.py`. The token is base64 of `<enrolment id>U<student id>`; staff copy it from the enrolment's Payments page (`/enrolments/<id>/payments`, "Student Pay Page").
+
+The data lives on develop (`test_data/pay_page_data.py`): two test students made for these tests, each with an EMI enrolment in Class 10 CBSE (Tuition) 2026-27_B17 (₹7,999: ₹3,001 now, then 3 × ₹1,666):
+
+| | Student | Enrolment | Pay page |
+| --- | --- | --- | --- |
+| Offline | QA Offline, EPS779533 | 2639526, converted to Ordinary Payment | "Pay ₹3,001" on the instalment that is due |
+| Online | QA Online, EPS779534 | 2639527, Razorpay autopay | "Set Up EMI Autopay" |
+
+What is checked:
+
+- the page: heading, title, intro, footer, no login, no console errors, nothing sent on load;
+- student details, Amount due, Course fee, Paid, the schedule (labels, amounts, due dates, statuses), "0 of 4 paid" and the progress bar, all matching the API;
+- offline: one Pay button on the due instalment, no autopay, Pay sends one request and shows "Opening the secure payment page", a second click is blocked;
+- online: the autopay card, no Pay buttons, one request with the overlay;
+- failures (faked, nothing is paid): no network, a server error and a rejection with a message each show the right message for about 5 seconds, and the button is offered again;
+- other enrolments: discontinued ("Payments are closed"), a ₹0 Active enrolment, an Expired one with money due (Pay on the unpaid EMI only);
+- invalid links: mixed-up enrolment and student, wrong IDs, a lowercase "u", extra parts, missing padding, not base64 (page and API), and an empty token ("Page not found");
+- phone size (375 px): no sideways scroll, the Pay button fits;
+- the old pay page (`dev.eduport.co.in/payment/v2/razorpay/<token>/`) shows the same amounts;
+- staff side: the Payments page shows the right pay link with Copy, and Autopay "Not applicable" / "Pending".
+
+No test pays: the `pay_page` fixture blocks every request that isn't a read. The tests skip unless `BASE_URL` is develop.
+
+```bash
+BASE_URL=https://develop.staff-dashboard-v3.pages.dev pytest test_case/test_pay_page.py -v
+```
+
+These tests fail until the issue is fixed:
+
+| Test | Issue |
+| --- | --- |
+| `test_bug_free_enrolment_is_not_called_fully_paid` | PAY-2: a ₹0 enrolment says "Your course fee is fully paid. Thank you!" while the schedule says "No payments yet." |
 
 ## Student search tests (`test_home_student_search.py`)
 

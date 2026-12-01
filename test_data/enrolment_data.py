@@ -20,7 +20,7 @@ def enrolment_selection() -> dict[str, str | None]:
 
 
 # Students used for the read-only tests (several, so one odd record can't hide a bug).
-STUDENT_IDS = [s.strip() for s in os.getenv("ENROL_STUDENT_IDS", "772079,772031,772025").split(",") if s.strip()]
+STUDENT_IDS = [s.strip() for s in os.getenv("ENROL_STUDENT_IDS", "772079,772031,779533").split(",") if s.strip()]
 MAIN_STUDENT = STUDENT_IDS[0]
 MAIN_STUDENT_NAME = private("ENROL_MAIN_STUDENT_NAME")  # real name: see test_data/private.py
 
